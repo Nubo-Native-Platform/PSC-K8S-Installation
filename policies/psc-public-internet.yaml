@@ -1,0 +1,98 @@
+# Namespaces created after this is applied can reach any PUBLIC IP on any TCP port.
+# Private IPs and other namespaces stay blocked by the isolation objects (23-auto-isolation.sh).
+# Existing namespaces are not touched. Guide: docs/NAMESPACE-PUBLIC-INTERNET.md
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: psc-public-internet
+spec:
+  rules:
+  - name: label-new-namespace
+    match:
+      any:
+      - resources:
+          kinds: ["Namespace"]
+          operations: ["CREATE"]
+    exclude:
+      any:
+      - resources:
+          names:
+          - "kube-*"
+          - "nnp-*"
+          - "default"
+          - "istio-system"
+          - "istio-ingress"
+          - "knative-serving"
+          - "knative-eventing"
+          - "argocd"
+          - "openbao"
+          - "velero"
+          - "monitoring"
+          - "ingress-nginx"
+          - "cert-manager"
+          - "external-secrets"
+          - "kubescape"
+          - "headlamp"
+          - "longhorn-system"
+          - "nfs-provisioner"
+          - "kyverno"
+          - "opentelemetry-operator-system"
+      - resources:
+          selector:
+            matchLabels:
+              psc.nubo-native-platform.io/isolation: "off"
+    mutate:
+      patchStrategicMerge:
+        metadata:
+          labels:
+            +(psc.nubo-native-platform.io/public-internet): "true"
+  - name: workloads
+    match:
+      any:
+      - resources:
+          kinds: ["Deployment", "StatefulSet", "DaemonSet"]
+          operations: ["CREATE", "UPDATE"]
+          namespaceSelector:
+            matchLabels:
+              psc.nubo-native-platform.io/public-internet: "true"
+    mutate:
+      patchStrategicMerge:
+        spec:
+          template:
+            metadata:
+              annotations:
+                +(traffic.sidecar.istio.io/includeOutboundIPRanges): "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  - name: jobs
+    match:
+      any:
+      - resources:
+          kinds: ["Job"]
+          operations: ["CREATE"]
+          namespaceSelector:
+            matchLabels:
+              psc.nubo-native-platform.io/public-internet: "true"
+    mutate:
+      patchStrategicMerge:
+        spec:
+          template:
+            metadata:
+              annotations:
+                +(traffic.sidecar.istio.io/includeOutboundIPRanges): "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  - name: cronjobs
+    match:
+      any:
+      - resources:
+          kinds: ["CronJob"]
+          operations: ["CREATE", "UPDATE"]
+          namespaceSelector:
+            matchLabels:
+              psc.nubo-native-platform.io/public-internet: "true"
+    mutate:
+      patchStrategicMerge:
+        spec:
+          jobTemplate:
+            spec:
+              template:
+                metadata:
+                  annotations:
+                    +(traffic.sidecar.istio.io/includeOutboundIPRanges): "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"

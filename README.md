@@ -762,6 +762,7 @@ the network); see the limits in the guides:
 
 - [docs/NAMESPACE-ISOLATION.md](docs/NAMESPACE-ISOLATION.md) — isolate a new or existing namespace, verify, deploy into it, remove
 - [docs/NAMESPACE-ACCESS.md](docs/NAMESPACE-ACCESS.md) — let an isolated namespace reach another namespace or an external host
+- [docs/NAMESPACE-PUBLIC-INTERNET.md](docs/NAMESPACE-PUBLIC-INTERNET.md) — give new namespaces public internet on any port
 
 ---
 
@@ -948,6 +949,8 @@ Used by both `inventory.conf` (`[settings]`) and the one-liner (env vars):
 | `scripts/23-auto-isolation.sh` | auto-isolate every NEW namespace (Kyverno policies; existing namespaces untouched) |
 | `docs/NAMESPACE-AUTO-ISOLATION.md` | guide: enable, opt out, test auto-isolation |
 | `docs/NAMESPACE-ACCESS.md` | guide: let an isolated namespace reach another namespace or an external host |
+| `policies/psc-public-internet.yaml` | Kyverno policy: public internet on any port for new namespaces |
+| `docs/NAMESPACE-PUBLIC-INTERNET.md` | guide: apply, test, allow internal IPs |
 | `scripts/05-upgrade.sh` | modular: per-node upgrade |
 | `scripts/list-versions.sh` | list installable Kubernetes versions |
 | `scripts/lib.sh` / `config/cluster.env` | shared helpers / config for the modular scripts |
