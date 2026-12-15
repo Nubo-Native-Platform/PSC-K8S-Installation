@@ -25,6 +25,10 @@
 #   INSTALL_KYVERNO       true|false  install Kyverno if missing (default true)
 #   AUTO_ISOLATION_EXCLUDE  extra namespace names/patterns to skip, comma separated
 #   REMOVE_KYVERNO        true        also uninstall Kyverno on 'remove'
+#   ISOLATION_DEFAULT_HOSTS  egress hosts added to every generated Sidecar, as
+#                         <namespace>/<service-fqdn>, comma separated (default: the SigNoz
+#                         OTel collector to send telemetry, and OpenBao to fetch secrets).
+#                         Set to "" for none. Same variable as script 22.
 #   DRY_RUN               true        print the YAML, change nothing
 set -euo pipefail
 
@@ -33,6 +37,8 @@ KYVERNO_NS="${KYVERNO_NS:-kyverno}"
 INSTALL_KYVERNO="${INSTALL_KYVERNO:-true}"
 AUTO_ISOLATION_EXCLUDE="${AUTO_ISOLATION_EXCLUDE:-}"
 REMOVE_KYVERNO="${REMOVE_KYVERNO:-false}"
+# "-" (not ":-") so an explicitly empty value disables the default hosts.
+ISOLATION_DEFAULT_HOSTS="${ISOLATION_DEFAULT_HOSTS-signoz/signoz-otel-collector.signoz.svc.cluster.local,openbao/openbao.openbao.svc.cluster.local}"
 DRY_RUN="${DRY_RUN:-false}"
 export KUBECONFIG="${KUBECONFIG:-/etc/kubernetes/admin.conf}"
 
@@ -59,6 +65,12 @@ names_yaml(){ # YAML list items of namespace names to skip
   return 0
 }
 
+default_hosts_yaml(){ # extra egress hosts for the generated Sidecar (12-space indent)
+  local x; local -a a=(); IFS=',' read -ra a <<<"$ISOLATION_DEFAULT_HOSTS" || true
+  for x in "${a[@]:-}"; do [[ -n "$x" ]] && echo "            - \"$x\""; done
+  return 0
+}
+
 render_rbac(){
   cat <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
@@ -82,6 +94,7 @@ EOF
 
 render_policies(){
   local skip; skip="$(names_yaml)"
+  local defhosts; defhosts="$(default_hosts_yaml)"
   cat <<EOF
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
@@ -154,6 +167,7 @@ ${skip}
           egress:
           - hosts:
             - "./*"
+${defhosts}
   - name: inbound-policy
     match:
       any:
