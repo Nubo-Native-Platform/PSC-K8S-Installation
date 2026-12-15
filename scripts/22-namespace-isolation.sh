@@ -19,6 +19,7 @@
 #   sudo ./scripts/22-namespace-isolation.sh allow-external <ns> <host> [port] [TLS|HTTP]
 #   sudo ./scripts/22-namespace-isolation.sh allow-from <ns> <caller-ns> [<caller-ns> ...]    # let others call INTO <ns>
 #   sudo ./scripts/22-namespace-isolation.sh unallow-from <ns> <caller-ns> [...]
+#   sudo ./scripts/22-namespace-isolation.sh sync-defaults [<ns> ...]    # add the default egress hosts to isolated namespaces
 #   sudo ./scripts/22-namespace-isolation.sh status <ns>
 #   sudo ./scripts/22-namespace-isolation.sh remove <ns>
 #
@@ -27,6 +28,10 @@
 #   ISOLATION_ALLOW_EXISTING  true        allow isolating a namespace that already has pods
 #   ISOLATION_FORCE           true        allow system namespaces (NOT recommended)
 #   ISOLATION_YES             true        skip the confirmation prompt on 'remove'
+#   ISOLATION_DEFAULT_HOSTS   comma list  egress hosts every isolated namespace may reach, as
+#                                         <namespace>/<service-fqdn>  (default: the SigNoz OTel
+#                                         collector, to send telemetry, and OpenBao, to fetch
+#                                         secrets). Set to "" for none.
 #   DRY_RUN                   true        print what would be applied, change nothing
 set -euo pipefail
 
@@ -34,6 +39,8 @@ ISOLATION_ADMISSION="${ISOLATION_ADMISSION:-true}"
 ISOLATION_ALLOW_EXISTING="${ISOLATION_ALLOW_EXISTING:-false}"
 ISOLATION_FORCE="${ISOLATION_FORCE:-false}"
 ISOLATION_YES="${ISOLATION_YES:-false}"
+# "-" (not ":-") so an explicitly empty value disables the default hosts.
+ISOLATION_DEFAULT_HOSTS="${ISOLATION_DEFAULT_HOSTS-signoz/signoz-otel-collector.signoz.svc.cluster.local,openbao/openbao.openbao.svc.cluster.local}"
 DRY_RUN="${DRY_RUN:-false}"
 export KUBECONFIG="${KUBECONFIG:-/etc/kubernetes/admin.conf}"
 
@@ -49,7 +56,7 @@ PROTECTED="default kube-system kube-public kube-node-lease kube-flannel istio-sy
 knative-serving knative-eventing argocd openbao velero monitoring ingress-nginx cert-manager \
 external-secrets kubescape headlamp longhorn-system nfs-provisioner"
 
-usage(){ sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage(){ sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 # ---- helpers -----------------------------------------------------------------
 valid_ns(){ [[ "$1" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#1} -le 63 ]]; }
@@ -107,6 +114,9 @@ spec:
 EOF
   IFS=',' read -ra a <<<"$csv" || true
   for x in "${a[@]:-}"; do [[ -n "$x" ]] && echo "    - \"${x}/*\""; done
+  # Default hosts (e.g. the SigNoz collector) are always included, so allow/unallow keep them.
+  a=(); IFS=',' read -ra a <<<"$ISOLATION_DEFAULT_HOSTS" || true
+  for x in "${a[@]:-}"; do [[ -n "$x" ]] && echo "    - \"${x}\""; done
   return 0
 }
 
@@ -337,6 +347,24 @@ cmd_allow_external(){
   render_serviceentry "$ns" "$host" "$port" "$proto" | apply
 }
 
+cmd_sync_defaults(){   # re-render the Sidecar of already isolated namespaces with the default hosts
+  preflight
+  local -a targets=("$@")
+  if [[ ${#targets[@]} -eq 0 ]]; then
+    mapfile -t targets < <(kubectl get sidecar -A -l "${LBL_KEY}=true" \
+      -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}')
+  fi
+  [[ ${#targets[@]} -gt 0 ]] || die "no isolated namespaces found"
+  local ns
+  for ns in "${targets[@]}"; do
+    valid_ns "$ns" || die "invalid namespace name: $ns"
+    need_isolated "$ns"
+    log "updating Sidecar in $ns (default hosts: ${ISOLATION_DEFAULT_HOSTS:-none})"
+    render_sidecar "$ns" "$(get_allowed "$ns")" | apply
+  done
+  warn "Sidecar changes take ~15s to reach running pods; no restart needed"
+}
+
 cmd_status(){
   local ns="${1:-}"
   [[ -n "$ns" ]] || die "usage: status <ns>"
@@ -391,9 +419,10 @@ case "$sub" in
   allow-external) cmd_allow_external "$@" ;;
   allow-from)     cmd_allow_from "$@" ;;
   unallow-from)   cmd_unallow_from "$@" ;;
+  sync-defaults)  cmd_sync_defaults "$@" ;;
   status)         cmd_status "$@" ;;
   remove)         cmd_remove "$@" ;;
   -h|--help|help) usage 0 ;;
   "")             usage 1 ;;
-  *)              die "unknown command: $sub (use: isolate | allow | unallow | allow-from | unallow-from | allow-external | status | remove)" ;;
+  *)              die "unknown command: $sub (use: isolate | allow | unallow | allow-from | unallow-from | allow-external | sync-defaults | status | remove)" ;;
 esac

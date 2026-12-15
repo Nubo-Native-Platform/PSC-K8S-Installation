@@ -157,13 +157,34 @@ annotations — the namespace label injects the sidecar. What differs:
 **Before the first deploy, list what the app calls outside its namespace** (databases,
 other services, external APIs, the Kubernetes API). Each one needs an explicit allow.
 
-### Secrets: don't connect to OpenBao directly
+### Default egress hosts: telemetry and secrets
 
-An isolated namespace cannot reach `openbao`. Use **External Secrets Operator**
-(`./deploy.sh external-secrets`): it runs in its own namespace, reads OpenBao, and creates a
-normal `Secret` **inside** your namespace. Your pods just mount that Secret and need no
-outbound access. Do not use the OpenBao agent-injector pattern here — it needs a direct
-connection.
+Every isolated namespace can reach two services outside itself by default, and nothing else:
+
+| Host | Why |
+|------|-----|
+| `signoz/signoz-otel-collector.signoz.svc.cluster.local` | send metrics, traces and logs to SigNoz |
+| `openbao/openbao.openbao.svc.cluster.local` | fetch secrets from OpenBao |
+
+Only those two hosts are opened, not the whole `signoz` or `openbao` namespace. Apps still
+authenticate to OpenBao themselves; this only makes it reachable. The list is set with
+`ISOLATION_DEFAULT_HOSTS` (comma separated `<namespace>/<service-fqdn>`; empty value = none)
+and applies to `isolate`, `allow`/`unallow` (which keep it) and the auto-isolation policy.
+
+Namespaces isolated before this default existed do not have it. Add it to them with:
+
+```bash
+sudo ./scripts/22-namespace-isolation.sh sync-defaults            # all isolated namespaces
+sudo ./scripts/22-namespace-isolation.sh sync-defaults itc aai    # only these
+```
+
+Changes reach running pods in about 15 seconds; no restart is needed. For the auto-isolation
+policy the new default applies after you re-run `23-auto-isolation.sh install`, and only to
+namespaces created afterwards.
+
+If you would rather not give pods a direct path to OpenBao, set `ISOLATION_DEFAULT_HOSTS` to the
+collector only and use **External Secrets Operator** (`./deploy.sh external-secrets`): it runs in
+its own namespace, reads OpenBao, and creates a normal `Secret` inside yours.
 
 ## Isolating an EXISTING namespace with running workloads
 
